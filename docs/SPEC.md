@@ -295,7 +295,7 @@ configs:                 # 必須（1 件以上）
 
 ## 9. 未決事項とリスク
 
-- 付録 A の重み推定を、CPU 参照値に加えて NVIDIA GPU でモデルを読み込んだ直後の割り当てと照合する。実機 KV レイアウト、重み、キャリブレーションの照合は [Issue #9](https://github.com/takurot/deepinfer-capacity-planner/issues/9) で行う。
+- 付録 A の重み推定を、CPU 参照値に加えて NVIDIA GPU でモデルを読み込んだ直後の割り当てと照合する。実機 KV レイアウト、重み、キャリブレーションの照合は [Issue #9](https://github.com/takurot/deepinfer-capacity-planner/issues/9) で行う。[GPU 実測データ採取手順](GPU_REFERENCE.md) を参照。
 - `max_num_batched_tokens`、DeepEP の構成、GPU の接続形態、キャプチャ後の CUDA Graph が実機の使用量を変える。付録 B の区間は測定前の計画値であり、起動可否を保証するものではない。
 - DeepInfer の固定コミット更新時は CPU の参照算術と実機ログで再照合する。
 
