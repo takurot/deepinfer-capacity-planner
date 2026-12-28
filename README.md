@@ -2,40 +2,37 @@
 
 [DeepInfer](https://github.com/deepseek-ai/DeepInfer) のデプロイ構成を、GPU を確保する前に見積もるサイジング用 CLI。
 
-> **ステータス: 仕様策定段階（未実装）。** 機能仕様は [docs/SPEC.md](docs/SPEC.md) を参照。
+ローカルの DeepSeek-V4.1 モデル設定と GPU 1 枚あたりの HBM 容量から、ランクあたりの KV cache・state cache と冗長エキスパート数を計算します。重みと活性化メモリ、確保可能な KV ブロック数、1 DP ランクあたりの同時実行数は範囲で表示します。
 
-## 何がわかるか
+## インストールと使用方法
 
-HF の `config.json`、並列設定（EP / DP / CP）、コンテキスト長、GPU の HBM 容量を入力すると、次の値を出す。
-
-| 項目 | 精度 | 根拠 |
-|---|---|---|
-| KV cache 1 ブロックのバイト数 | **厳密** | DeepInfer の `CacheEngine.get_cache_block_size` をそのまま呼ぶ |
-| state cache のサイズと state slot 数 | **厳密** | `CacheEngine.get_state_shape` と `DEEPINFER_NUM_STATE_SLOTS_RATIO` |
-| 実効の冗長エキスパート数（EP 割り切りへの切り上げ） | **厳密** | `resolve_num_extra_experts` |
-| ランクあたりの重みメモリ | 近似 | config から算出する |
-| 活性化 / CUDA Graph / ワークスペース | 近似（幅で表示） | 本体では `profile_run` の実測に依存するため |
-| 確保できる KV ブロック数と同時実行リクエスト数 | 近似（楽観〜悲観の幅） | 上記の値を組み合わせる |
-
-近似値は必ず「近似」と明示し、実機ログ（`profile_num_available_blocks`）で補正するための入力を受け付ける。
-
-## 使い方（予定）
+Python 3.11 以上が必要です。このリポジトリのチェックアウトで次を実行します。
 
 ```bash
+python -m pip install .
 deepinfer-capacity-planner \
   --model /path/to/DeepSeek-V4.1-Flash \
-  --ep 64 --dp 64 --cp 1 \
+  --ep 64 --cp 1 \
   --context-length 131072 --max-num-seqs 256 \
   --num-extra-experts 32 \
-  --hbm-gb 192 --gpu-memory-utilization 0.9
+  --hbm-gib 192 --gpu-memory-utilization 0.9
 ```
 
-重みファイル本体は不要で、`config.json` だけで動く。
+モデルディレクトリから読むのは `config.json` のみです。実行時に GPU、PyTorch、DeepInfer のインストール、ネットワーク接続は不要です。厳密計算には DeepInfer `5537415` から移植した算術を使います。
 
-## 前提
+- `--format json` は計算結果を単一の JSON として stdout に書き出します。警告は stderr と JSON の `warnings` に含まれます。
+- `--compare configs.yaml` は、同一モデルの複数構成を入力順で比較します。
+- `--calibration baseline.yaml` は、DeepInfer の `profile_num_available_blocks` のログに基づいて活性化の近似を補正します。
 
-- 厳密計算の部分は、DeepInfer パッケージ（CPU 版の torch で import できること）に依存する。
-- DeepInfer の対象コミットは `5537415`（2026-11 時点の `main`）。
+YAML の例、出力の契約、推定の前提は [機能仕様書](docs/SPEC.md) を参照してください。
+
+## 開発
+
+```bash
+uv sync --locked
+uv run --locked ruff check .
+uv run --locked pytest --cov
+```
 
 ## ライセンス
 
