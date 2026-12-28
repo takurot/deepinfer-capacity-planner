@@ -146,11 +146,11 @@ def test_calibration_self_consistency_and_compare(compare_file, tmp_path, capsys
     activation = first["metrics"]["activation_bytes_per_rank"]
     blocks = first["metrics"]["usable_kv_blocks"]
     assert activation["source"] == "calibration"
-    assert (activation["low"], activation["high"]) == (2_122_582_864, 2_594_267_945)
+    assert (activation["low"], activation["high"]) == (2_105_781_867, 2_573_733_395)
     assert blocks["low"] <= 2_234_172 <= blocks["high"]
     assert not any(w["code"] == "calibration_block_mismatch" for w in first["warnings"])
     scaled = second["metrics"]["activation_bytes_per_rank"]
-    assert (scaled["low"], scaled["high"]) == (2_053_088_888, 2_509_330_864)
+    assert (scaled["low"], scaled["high"]) == (2_036_837_961, 2_489_468_620)
     assert "uncalibrated" not in err
     assert any(w["code"] == "calibration_extrapolation" for w in second["warnings"])
     assert {item: item.read_bytes() for item in tmp_path.iterdir()} == before

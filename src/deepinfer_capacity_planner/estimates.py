@@ -13,9 +13,10 @@ def _ceil_div(numerator: int, denominator: int) -> int:
     return -(-numerator // denominator)
 
 
-def _linear_bytes(rows: int, cols: int, width: int, fp8: bool, scale_rows: int = 32) -> int:
+def _linear_bytes(rows: int, cols: int, width: int, fp8: bool) -> int:
     if fp8:
-        return rows * cols + _ceil_div(rows, scale_rows) * _ceil_div(cols, 32)
+        # DeepGEMM on SM100 expands checkpoint scale blocks to one scale row per output.
+        return rows * (cols + _ceil_div(cols, 32))
     return rows * cols * width
 
 
@@ -47,17 +48,13 @@ def _attention_bytes(model: Model, width: int) -> int:
         + _linear_bytes(heads * d, q, width, model.fp8)
         + _linear_bytes(d, h, width, model.fp8)
         + _linear_bytes(h, o, width, model.fp8)
+        + _linear_bytes(o, group_dim, width, model.fp8)
         + (q + d) * width
         + heads * 4
     ) * model.num_hidden_layers
 
     compressed = {index for index, ratio in enumerate(model.compress_ratios) if ratio}
     sparse = compressed if model.index_topk else set()
-    fused = model.num_hidden_layers - len(compressed - sparse) if heads in (64, 128) else 0
-    # The fused NVIDIA path expands Wv scale rows to one scale per output row.
-    wv = fused * _linear_bytes(o, group_dim, width, model.fp8, scale_rows=1) + (
-        model.num_hidden_layers - fused
-    ) * _linear_bytes(o, group_dim, width, model.fp8)
     compressor = sum(
         (model.compress_ratios[index] * d * h + d) * width
         for index in compressed.intersection(model.kv_source_layer_ids)
@@ -69,7 +66,7 @@ def _attention_bytes(model: Model, width: int) -> int:
     index_k = len(sparse.intersection(model.index_k_source_layer_ids)) * (
         model.index_head_dim * (d + 1) * width
     )
-    return common + wv + compressor + index_module + index_k
+    return common + compressor + index_module + index_k
 
 
 def _mlp_bytes(model: Model, inputs: PlanInput, exact: Exact, width: int) -> int:
