@@ -111,9 +111,9 @@ uv run --locked deepinfer-capacity-planner \
 [exact] state cache per slot: 341.34 KiB
 [exact] state slots: 308
 [exact] state cache total: 102.67 MiB
-[approx] weights/rank: 4.50 GiB - 4.68 GiB
+[approx] weights/rank: 4.51 GiB - 4.70 GiB
 [approx] activation+graph+workspace: 6.35 GiB - 12.28 GiB
-[approx] usable KV blocks: 2,165,152 - 2,250,176
+[approx] usable KV blocks: 2,164,904 - 2,249,938
 [approx] concurrent sequences/DP rank @131072 tokens: 256 - 256
 [exact] num_extra_experts (DFlash): 1 -> 32
 ```
@@ -143,9 +143,9 @@ WARNING: approx values are not measured. Calibrate with --calibration from a rea
     "state_slot_bytes": {"value": 349536, "low": 349536, "high": 349536, "unit": "bytes", "kind": "exact", "source": "CacheEngine.get_state_shape"},
     "num_state_slots": {"value": 308, "low": 308, "high": 308, "unit": "count", "kind": "exact", "source": "get_num_state_slots"},
     "state_cache_bytes": {"value": 107657088, "low": 107657088, "high": 107657088, "unit": "bytes", "kind": "exact", "source": "CacheEngine.get_state_shape"},
-    "weights_bytes_per_rank": {"value": null, "low": 4827304492, "high": 5022347099, "unit": "bytes", "kind": "approx", "source": "Appendix A"},
+    "weights_bytes_per_rank": {"value": null, "low": 4845602607, "high": 5041384531, "unit": "bytes", "kind": "approx", "source": "Appendix A"},
     "activation_bytes_per_rank": {"value": null, "low": 6822303744, "high": 13189787239, "unit": "bytes", "kind": "approx", "source": "provisional_v0.1"},
-    "usable_kv_blocks": {"value": null, "low": 2165152, "high": 2250176, "unit": "blocks", "kind": "approx", "source": "profile_num_available_blocks"},
+    "usable_kv_blocks": {"value": null, "low": 2164904, "high": 2249938, "unit": "blocks", "kind": "approx", "source": "profile_num_available_blocks"},
     "concurrent_sequences_per_rank": {"value": null, "low": 256, "high": 256, "unit": "sequences", "kind": "approx", "source": "FR-7"},
     "effective_dflash_extra_experts": {"value": 32, "low": 32, "high": 32, "unit": "count", "kind": "exact", "source": "resolve_num_extra_experts"}
   },
@@ -310,8 +310,7 @@ configs:                 # 必須（1 件以上）
 `b` は非量子化 dtype の幅。BF16 または FP16 は 2 B、FP32 は 4 B。固定コミットの HF ローダーは BF16、FP8 attention・shared expert、FP4 routed expert の構成を受け入れる。以下には非量子化テンソルの算術も示す。
 
 - 非量子化行列 `(N, K)` は `b * N * K`。FP32 に固定されたバッファは `b = 4`。
-- FP8 行列 `F(N, K)` は `N * K + ceil(N / 32) * ceil(K / 32)`。後半は `32 × 32` ブロック単位の UE8M0 スケール。量子化しない行列では非量子化式を使う。
-- `Wv` の NVIDIA fused 経路では FP8 スケール行を各出力行へ展開する。head が 64 または 128 で sparse もしくは unpacked の通常エンジン層は `Wv(N, K) = N * K + N * ceil(K / 32)`。他の層では `F(N, K)` を使う。
+- SM100 上の FP8 行列 `F(N, K)` は `N * (K + ceil(K / 32))`。チェックポイント上の UE8M0 スケールは `32 × 32` ブロック単位。ロード後に DeepGEMM が出力行ごとに展開して再パックするため、FP8 のスケールは `1 × 32` 単位で計上する。fused `Wv` は DeepGEMM へ渡す前に同じ粒度へ展開する。量子化しない行列には非量子化式を使い、アラインメントの余裕は推定幅に含める。
 - FP4 expert 行列 `X(N, K)` は `N * (ceil(K / 2) + ceil(K / 32))`。前半は 4 bit 値の詰め込み、後半は入力 32 要素ごとに 1 B のスケール。
 
 根拠は `deepinfer/model_executor/layers/linear.py:67-76`、`deepinfer/model_executor/models/v4_modules/{containers,mlp,attn}.py`。
@@ -322,7 +321,7 @@ configs:                 # 必須（1 件以上）
 |---|---|---|
 | 入力 embedding、出力 head、最終 norm、画像特殊トークン | 複製 | `(2 * V + 1 + 6) * H * b`。backbone の語彙行列は 2 個。画像特殊トークン 3 個とそのスタックを計上 |
 | ViT と projector | 複製 | 下記の式 |
-| Attention 共通 | 全 `L` 層に複製 | 層ごとに `F(Q,H) + F(N_h*D,Q) + F(D,H) + F(H,O) + Wv(O,K_v) + (Q+D)*b + 4*N_h` |
+| Attention 共通 | 全 `L` 層に複製 | 層ごとに `F(Q,H) + F(N_h*D,Q) + F(D,H) + F(H,O) + F(O,K_v) + (Q+D)*b + 4*N_h` |
 | Main KV compressor | 圧縮 KV を保有する層に複製 | 層ごとに `(ratio * D * H + D) * b` |
 | Indexer query と weight projection | Indexer を保有する sparse 層に複製 | 層ごとに `F(index_n_heads * index_head_dim,Q) + index_n_heads*H*b` |
 | Indexer K projection と norm | Indexer K を保有する sparse 層に複製 | 層ごとに `index_head_dim * (D + 1) * b` |
@@ -344,31 +343,31 @@ DeepSeek-V4.1-Flash-1017 のリビジョン [`1bae0e1088993b9b82de08f59de5be5a34
 
 1. `mtp.*` の 7,932,874,632 B と `layers.*.engram.embed.{weight,scale}` の 202,758,032,400 B を集計から外す。Engram の射影と `q_weight` / `k_weight` は含める。
 2. 普通のパラメータはランクに複製する。共有 expert の `w1` / `w3` は結合後もバイト数が同じ。routed expert は `get_initial_global_physical_to_logical_map` の順に物理スロットへ配置し、各 EP ランクの区間を取る。全40層・384 logical expert で、1 層あたり 1 expert の FP4 本体とスケールの合計は 18,800,640 B で一致した。
-3. 全40層で NVIDIA の fused `Wv` 経路を使うため、`wo_a.scale` を 1 層あたり 32,768 B から 1,048,576 B に展開する。差は全層合計で 40,632,320 B（`v4_modules/attn.py` の `_init_wv_o_proj`）。
+3. SM100 の通常 FP8 行列のスケールは `32 × 32` から `1 × 32` へ展開する（`layers/linear.py` の `ReplicatedLinear` と[固定版 DeepGEMM のレイアウト変換](https://github.com/deepseek-ai/DeepGEMM/blob/1fc9c66975ee322d628b3288534ca0e9ce12a64d/csrc/apis/layout.hpp#L45-L50)）。fused `Wv` の追加は全40層で 40,632,320 B、その他の FP8 行列の追加はランクあたり 166,338,560 B。公開設定では行・列のサイズがパック境界に揃うので、この変換でパディングを追加していない。
 4. チェックポイントにない ViT の RoPE テーブルと逆周波数 524,352 B、画像特殊埋め込みのスタック 30,720 B を足す（`vision_encoder/vit.py`、`vision_encoder/vl_aligner.py`）。
 
 | ランクに複製する項目 | 変換後のバイト数 |
 |---|---:|
 | 入出力 embedding・最終 norm・画像特殊埋め込み | 2,647,726,080 |
 | ViT・projector・ViT RoPE | 971,030,592 |
-| Attention・compressor・indexer | 5,192,188,928 |
+| Attention・compressor・indexer | 5,306,149,888 |
 | Attention/FFN norm・mHC | 158,114,240 |
-| Shared expert・ルーター | 1,574,369,280 |
-| Engram 射影 | 315,043,840 |
-| 合計 | 10,858,472,960 |
+| Shared expert・ルーター | 1,617,223,680 |
+| Engram 射影 | 324,567,040 |
+| 合計 | 11,024,811,520 |
 
 | EP | DP | CP | 冗長 expert 下限 → 実効値 | 1 ランクの expert 数 | 参照値 `W`（B） | CLI の重み区間（B） |
 |---:|---:|---:|---:|---:|---:|---:|
-| 8 | 8 | 1 | 0 → 0 | 48 | 46,955,701,760 | 46,486,144,742〜48,364,372,813 |
-| 8 | 8 | 1 | 1 → 8 | 49 | 47,707,727,360 | 47,230,650,086〜49,138,959,181 |
-| 8 | 4 | 2 | 1 → 8 | 49 | 47,707,727,360 | 47,230,650,086〜49,138,959,181 |
-| 64 | 64 | 1 | 1 → 64 | 7 | 16,122,652,160 | 15,961,425,638〜16,606,331,725 |
-| 64 | 32 | 2 | 1 → 64 | 7 | 16,122,652,160 | 15,961,425,638〜16,606,331,725 |
-| 256 | 256 | 1 | 1 → 128 | 2 | 12,362,524,160 | 12,238,898,918〜12,733,399,885 |
+| 8 | 8 | 1 | 0 → 0 | 48 | 47,122,040,320 | 46,650,819,916〜48,535,701,530 |
+| 8 | 8 | 1 | 1 → 8 | 49 | 47,874,065,920 | 47,395,325,260〜49,310,287,898 |
+| 8 | 4 | 2 | 1 → 8 | 49 | 47,874,065,920 | 47,395,325,260〜49,310,287,898 |
+| 64 | 64 | 1 | 1 → 64 | 7 | 16,288,990,720 | 16,126,100,812〜16,777,660,442 |
+| 64 | 32 | 2 | 1 → 64 | 7 | 16,288,990,720 | 16,126,100,812〜16,777,660,442 |
+| 256 | 256 | 1 | 1 → 128 | 2 | 12,528,862,720 | 12,403,574,092〜12,904,728,602 |
 
-ヘッダーから再構成した `W` に付録 A の係数と丸めを適用すると、全6構成で CLI の両端とバイト単位で一致した。この照合は、ロード経路から求めたテンソル容量が対象。CUDA アロケータの割り当て量、Engram ロード時の GPU 上のスケールと通信バッファ、カーネルの一時領域、近似幅が実測を覆うかどうかは実機で確認する。`DEEPINFER_ENGRAM_FORCE_GPU_STORAGE=1` によるテーブルの GPU 配置は集計に含めていない。
+従来は `Wv` 以外の FP8 スケールに保存時の粒度を使い、ランクあたり 166,338,560 B を過小計上していた。実行時の粒度へ修正し、ヘッダーから再構成した `W` に係数と丸めを適用すると、全6構成で CLI の両端とバイト単位で一致した。[公開設定のフィクスチャ](../tests/fixtures/deepseek-v41-flash-1017/config.json)と、この参照値を使って CPU 上でも回帰検証する。この照合は、ロード経路から求めたテンソル容量が対象。CUDA アロケータの割り当て量、Engram ロード時の GPU 上のスケールと通信バッファ、カーネルの一時領域、近似幅が実測を覆うかどうかは実機で確認する。`DEEPINFER_ENGRAM_FORCE_GPU_STORAGE=1` によるテーブルの GPU 配置は集計に含めていない。
 
-DeepEP の Engram バッファは、既定のホスト配置でも packed scale の一部と受信領域を GPU に置く。8 GPU が単一 NVLink ドメインを構成する例では、シェア数でパディングした各テーブルの行数は 384,006,400 と 384,016,896。1 行あたり 8 bytes のスケールを8ランクで分けるため、アラインメントを加える前の GPU スケール領域だけでランクあたり 768,023,296 B（約 0.715 GiB）になる。この GPU バッファは上の `W` の集計外で、トポロジーにより容量が変わる。ロード中の FP32 スケールも別途必要になる。[固定版 DeepEP の Engram バッファ](https://github.com/deepseek-ai/DeepEP/blob/f6aa38fe06cd4a0489e7730365d4e0114970a2f3/csrc/buffers/engram.hpp#L251-L270)
+DeepEP の Engram バッファは、既定のホスト配置でも packed scale の一部と受信領域を GPU に置く。8 GPU が単一 NVLink ドメインを構成する例では、シェア数でパディングした各テーブルの行数は 384,006,400 と 384,016,896。1 行あたり 8 bytes のスケールを8ランクで分けるため、アラインメントを加える前の GPU スケール領域だけでランクあたり 768,023,296 B（約 0.715 GiB）になる。この GPU バッファは上の `W` の集計外で、トポロジーにより容量が変わる。ロード中はさらにローカルの FP32 スケールや一時 gather 領域も使う。[固定版 DeepEP の Engram バッファ](https://github.com/deepseek-ai/DeepEP/blob/f6aa38fe06cd4a0489e7730365d4e0114970a2f3/csrc/buffers/engram.hpp#L251-L270)
 
 ## 付録 B. 活性化と作業領域の暫定モデル
 

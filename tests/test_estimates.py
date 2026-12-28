@@ -1,8 +1,10 @@
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from deepinfer_capacity_planner.backend import PortedBackend
 from deepinfer_capacity_planner.domain import GIB, PlanInput
 from deepinfer_capacity_planner.estimates import activation, activation_reference, capacity, weights
 
@@ -62,14 +64,43 @@ def exact():
 @pytest.mark.parametrize(
     ("dtype", "fp8", "mxfp4", "expected"),
     [
-        ("bfloat16", True, True, (816_029_938, 849_000_845)),
+        ("bfloat16", True, True, (816_030_705, 849_001_644)),
         ("float16", False, False, (816_073_125, 849_045_777)),
-        ("bfloat16", True, False, (816_035_652, 849_006_791)),
+        ("bfloat16", True, False, (816_036_788, 849_007_972)),
     ],
 )
 def test_weight_tensor_inventory(model, inputs, exact, dtype, fp8, mxfp4, expected):
     model = SimpleNamespace(**(vars(model) | {"dtype": dtype, "fp8": fp8, "mxfp4": mxfp4}))
     assert weights(model, inputs, exact) == expected
+
+
+@pytest.mark.parametrize(
+    ("ep", "dp", "cp", "extra", "reference_bytes"),
+    [
+        (8, 8, 1, 0, 47_122_040_320),
+        (8, 8, 1, 1, 47_874_065_920),
+        (8, 4, 2, 1, 47_874_065_920),
+        (64, 64, 1, 1, 16_288_990_720),
+        (64, 32, 2, 1, 16_288_990_720),
+        (256, 256, 1, 1, 12_528_862_720),
+    ],
+)
+def test_public_checkpoint_header_reference(ep, dp, cp, extra, reference_bytes):
+    # SPEC Appendix A derives these bytes from stored tensor offsets and runtime layout.
+    fixture = Path(__file__).parent / "fixtures" / "deepseek-v41-flash-1017"
+    backend = PortedBackend.load(fixture)
+    inputs = PlanInput(
+        ep=ep,
+        dp=dp,
+        cp=cp,
+        context_length=65536,
+        hbm_gib=165,
+        num_extra_experts=extra,
+    )
+    assert weights(backend.model, inputs, backend.exact(inputs)) == (
+        reference_bytes * 99 // 100,
+        (reference_bytes * 103 + 99) // 100,
+    )
 
 
 def test_only_ep_changes_backbone_weight_sharding(model, inputs, exact):
