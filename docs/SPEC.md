@@ -303,7 +303,7 @@ configs:                 # 必須（1 件以上）
 
 対象は通常エンジンで定常時に GPU に置く backbone の重み。読み込み時のみ存在するテンソル、ランタイムの作業領域、DFlash と YoCo の追加領域は台帳から外す。見積もった総バイト数を `W` とし、`weights_low = floor(0.99 * W)`、`weights_high = ceil(1.03 * W)` とする。幅の係数はパディングと未計上バッファを見込んだ暫定値。
 
-`H` は hidden size、`V` は語彙数、`L` は backbone 層数、`M` は mHC の `hc_mult`、`N_h` は attention head 数、`D` は head 次元。 `Q = q_lora_rank`、`O = o_groups * o_lora_rank`、`K_v = (N_h // o_groups) * D`。 `I` は MoE 中間次元、`E_r` は routed expert 数、`E_s` は shared expert 数、`e = (E_r + effective_extra) // ep`。
+`H` は hidden size、`V` は語彙数、`L` は backbone 層数、`M` は mHC の `hc_mult`、`N_h` は attention head 数、`D` は head 次元。`Q = q_lora_rank`、`O = o_groups * o_lora_rank`、`K_v = (N_h // o_groups) * D`。`I` は MoE 中間次元、`E_r` は routed expert 数、`E_s` は shared expert 数、`e = (E_r + effective_extra) // ep`。
 
 ### 量子化ごとのバイト数
 
@@ -378,11 +378,11 @@ DeepInfer `5537415` をソースツリーのまま、macOS arm64、Python 3.12.1
 
 ### 参照算術の検証
 
-合成設定 [`tests/fixtures/v41/config.json`](../tests/fixtures/v41/config.json) で、固定コミットの Python ソースから CPU で評価できる関数とクラスを抽出して実行した。DFlash レイヤーをリストから除いて backbone を比較し、テンソル確保や分散プロセスへのアクセスがあれば例外にする検証用の代替を使った。同じ条件を `ported` のテストでも使う。
+合成設定 [`tests/fixtures/v41/config.json`](../tests/fixtures/v41/config.json) で、固定コミットの Python ソースから CPU で評価できる関数とクラスを抽出して実行した。DFlash レイヤーをリストから除き、`DEEPINFER_USE_NEXTN_DECODE=0`、`DEEPINFER_PREFILL_STORE_EXTRA_STATE=0`、`DEEPINFER_YOCO_PREFILL_TRUNCATION_MODE=off`、`DEEPINFER_ZERO_OVERHEAD_SCHEDULING=0` で backbone を評価した。検証ではテンソル確保や分散プロセスへのアクセスを例外にした。同じ条件を `ported` のテストでも使う。
 
 | パラメータ | CPU 参照出力 |
 |---|---|
 | FP4 sparse KV。ブロックサイズ `128` / `64` / `1` | `77184` / `39168` / `1152` B |
 | FP8 sparse KV。ブロックサイズ `128` / `64` / `1` | `126720` / `63360` / `4224` B |
-| state。 `max_num_seqs=256`、`ratio=1.2` | `(308, 349536)`、合計 `107657088` B |
+| state。`max_num_seqs=256`、`ratio=1.2` | `(308, 349536)`、合計 `107657088` B |
 | 冗長 expert。minimum `1`、`ep=64` | backbone `64`、DFlash `32` |
