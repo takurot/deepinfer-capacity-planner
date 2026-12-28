@@ -27,7 +27,7 @@ def integer(value: object, name: str, minimum: int) -> int:
 
 def positive_number(value: object, name: str, maximum: float = math.inf) -> float:
     try:
-        number = float(value) if type(value) in (float, int) else math.nan
+        number = float(value) if type(value) is float or type(value) is int else math.nan
     except OverflowError:
         number = math.inf
     if not math.isfinite(number) or not 0 < number <= maximum:
@@ -37,7 +37,7 @@ def positive_number(value: object, name: str, maximum: float = math.inf) -> floa
 
 
 def validate_values(values: Mapping[str, object]) -> dict[str, int | float]:
-    validated = {}
+    validated: dict[str, int | float] = {}
     for name, value in values.items():
         if name in INT_MINIMA:
             validated[name] = integer(value, name, INT_MINIMA[name])
@@ -54,14 +54,27 @@ def parse_plan(values: Mapping[str, object]) -> PlanInput:
         if required not in values:
             raise InputError(f"{required} is required")
     validated = validate_values(values)
-    ep = validated["ep"]
-    cp = validated.get("cp", 1)
+    ep = int(validated["ep"])
+    cp = int(validated.get("cp", 1))
     if ep % cp:
         raise InputError("cp must divide ep")
-    dp = validated.get("dp", ep // cp)
+    dp = int(validated.get("dp", ep // cp))
     if (dp * cp) % ep:
         raise InputError("dp * cp must be divisible by ep")
-    plan = PlanInput(**{**validated, "cp": cp, "dp": dp})
+    plan = PlanInput(
+        ep=ep,
+        cp=cp,
+        dp=dp,
+        context_length=int(validated["context_length"]),
+        hbm_gib=float(validated["hbm_gib"]),
+        max_num_seqs=int(validated.get("max_num_seqs", PlanInput.max_num_seqs)),
+        block_size=int(validated.get("block_size", PlanInput.block_size)),
+        num_extra_experts=int(validated.get("num_extra_experts", PlanInput.num_extra_experts)),
+        gpu_memory_utilization=float(
+            validated.get("gpu_memory_utilization", PlanInput.gpu_memory_utilization)
+        ),
+        state_slots_ratio=float(validated.get("state_slots_ratio", PlanInput.state_slots_ratio)),
+    )
     try:
         valid_slots = math.isfinite(plan.max_num_seqs * plan.state_slots_ratio)
     except OverflowError:
