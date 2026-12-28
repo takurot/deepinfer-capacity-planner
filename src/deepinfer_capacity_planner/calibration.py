@@ -87,7 +87,7 @@ def load_calibration(path: Path, backend: PortedBackend) -> Calibration:
             "calibration activation is <= 0; measured peak must exceed estimated baseline weights"
         )
 
-    warnings = ()
+    warnings: tuple[WarningItem, ...] = ()
     if observed is not None:
         (low, high), _, _ = capacity(plan, exact, weight_band, _band(center))
         if not low <= observed <= high:

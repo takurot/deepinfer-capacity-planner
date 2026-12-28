@@ -26,6 +26,7 @@ jobs:
       - run: uv sync --locked
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
+      - run: uv run --locked mypy src tests
       - run: uv run --locked pytest --cov --cov-report=term-missing --cov-report=json
         env:
           CUDA_VISIBLE_DEVICES: ''
@@ -42,3 +43,10 @@ jobs:
                   raise SystemExit(f"{covered}: {totals[covered]}/{totals[total]} is below 80%")
           PY
       - run: uv run --locked deepinfer-capacity-planner --help
+      - name: Run acceptance tests without network access
+        if: matrix.python == '3.12'
+        run: |
+          parent_netns="$(readlink /proc/self/ns/net)"
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs -- \
+            env CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 PLANNER_TEST_PARENT_NETNS="$parent_netns" \
+            "$PWD/.venv/bin/python" -m pytest -q tests/test_acceptance.py

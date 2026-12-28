@@ -1,4 +1,5 @@
 import json
+from collections.abc import Sequence
 from dataclasses import asdict
 from fractions import Fraction
 
@@ -34,7 +35,7 @@ def _value(key: str, metric: MetricValue, result: SingleResult) -> str:
         return f"{requested:,} -> {metric.value:,}"
     if metric.kind == "approx":
         return f"{_human(metric.low, metric.unit)} - {_human(metric.high, metric.unit)}"
-    return _human(metric.value, metric.unit)
+    return _human(metric.low, metric.unit)
 
 
 def _label(key: str, result: SingleResult) -> str:
@@ -52,7 +53,7 @@ def _escape(text: str) -> str:
     return text.translate(entities)
 
 
-def _grid(headers: tuple[str, ...], rows: list[tuple[str, ...]], markdown: bool) -> str:
+def _grid(headers: tuple[str, ...], rows: Sequence[tuple[str, ...]], markdown: bool) -> str:
     if markdown:
 
         def line(columns: tuple[str, ...]) -> str:
@@ -102,7 +103,7 @@ def render(result: SingleResult | CompareResult, output_format: str) -> str:
             for key, metric in result.metrics.items()
         )
 
-    rows = []
+    compare_rows: list[tuple[str, ...]] = []
     for key, label in LABELS.items():
         first_metric = next((r.metrics[key] for _, r in result.results if key in r.metrics), None)
         if first_metric is None:
@@ -111,20 +112,20 @@ def render(result: SingleResult | CompareResult, output_format: str) -> str:
             _value(key, single.metrics[key], single) if key in single.metrics else "—"
             for _, single in result.results
         )
-        rows.append((f"[{first_metric.kind}] {label}", *values))
+        compare_rows.append((f"[{first_metric.kind}] {label}", *values))
         if key == "kv_block_bytes":
-            rows.append(
+            compare_rows.append(
                 ("block_size (tokens)", *(str(r.inputs["block_size"]) for _, r in result.results))
             )
         if key == "concurrent_sequences_per_rank":
-            rows.append(
+            compare_rows.append(
                 (
                     "context_length (tokens)",
                     *(str(r.inputs["context_length"]) for _, r in result.results),
                 )
             )
     headers = ("項目", *(name for name, _ in result.results))
-    return _grid(headers, rows, markdown=output_format == "markdown")
+    return _grid(headers, compare_rows, markdown=output_format == "markdown")
 
 
 def render_warnings(result: SingleResult | CompareResult) -> str:

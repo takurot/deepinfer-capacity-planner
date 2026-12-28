@@ -45,6 +45,7 @@ def _calculate(
 ) -> SingleResult:
     model = backend.model
     weight_band = weights(model, inputs, exact)
+    act_warnings: tuple[WarningItem, ...]
     if calibration is None:
         act_band = activation(model, inputs, exact)
         source = "provisional_v0.1"
@@ -127,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = _parser().parse_args(argv)
     except SystemExit as exit:
-        return exit.code
+        return exit.code if isinstance(exit.code, int) else int(exit.code is not None)
 
     try:
         result = run(args)

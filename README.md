@@ -31,8 +31,11 @@ YAML の例、出力の契約、推定の前提は [機能仕様書](docs/SPEC.m
 ```bash
 uv sync --locked
 uv run --locked ruff check .
+uv run --locked mypy src tests
 uv run --locked pytest --cov
 ```
+
+GitHub Actions では、ネットワーク名前空間を分離した CPU ランナーでもインストール済み CLI の受け入れテストを実行します。CPU 参照値と合成データでの補正検証を含みます。GPU 実測との照合は [Issue #9](https://github.com/takurot/deepinfer-capacity-planner/issues/9) で追跡しています。
 
 ## ライセンス
 
