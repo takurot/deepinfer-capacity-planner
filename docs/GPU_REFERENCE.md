@@ -216,7 +216,7 @@ deepinfer-capacity-planner --model "$MODEL_DIR" --compare "$capture/compare.json
 ```
 
 1. 基準とホールドアウトのそれぞれで、planner の JSON 出力と `backbone_kv_block_bytes`、`backbone_state_shape`（slot 数、slot あたり bytes）、その積、両方の実効 expert 数を比較する。実行時の `kv_block_bytes` と `state_shape` も保存し、backbone と差がある場合は差を記録する。
-2. `cuda_allocated_after_bytes - cuda_allocated_before_bytes` を各ランクで求めて付録 A の重み区間と照合する。差分は checkpoint ロードからランタイムへの変換完了までに増えた PyTorch 使用量で、残存する通信・ランタイムバッファも含む。区間外の場合は両者の計上範囲を確認してから台帳や係数の変更を判断する。
+2. `cuda_allocated_after_bytes - cuda_allocated_before_bytes` を各ランクで求めて付録 A の重み区間と照合する。差分は checkpoint ロードからランタイムへの変換完了までに増えた PyTorch 使用量で、その間に確保され PyTorch が計上したバッファも含む。付録 A の静的照合で集計外とした領域や、PyTorch が計上しない DeepEP の領域は、プロファイルの `non_torch_bytes` と併せて確認する。区間外の場合は両者の計上範囲を確認してから台帳や係数の変更を判断する。
 3. `calibration.json` は基準構成のみから作った FR-8 の YAML 入力で、CLI は JSON 形式の YAML も受け入れる。`measured.peak_allocated_memory_gib` に基準のランク平均 `peak_allocated_bytes / 2**30`、`measured.num_gpu_blocks` に全ランク共通の最終ブロック数を設定する。`baseline.hbm_gib` は `total_gpu_bytes / 2**30`、`baseline.model` はフィクスチャとして使うモデルディレクトリ名とする。残りの入力には実際の起動値を使う。
 4. 同じ補正値を使った `planner.json` で、両構成の実測ブロック数が `usable_kv_blocks.low` と `usable_kv_blocks.high` に収まるか確認する。収まらない結果も記録する。外挿警告の確認では別途、基準から 2 倍以上離れた長さを CLI に入力する。
 

@@ -330,11 +330,45 @@ configs:                 # 必須（1 件以上）
 | Shared expert とルーター | 全 `L` 層に複製 | 層ごとに `F(2*I*E_s,H) + F(H,I*E_s) + E_r*(H*b + 8)`。shared expert が 0 の場合、行列項は 0 |
 | Routed expert | 全 `L` 層で `1 / ep` に分割 | 層ごとに `e * (X(2*I,H) + X(H,I))` |
 | Engram projection | Engram を持つ層に複製 | 層ごとに `F(H*(M+1),N_e) + 2*M*H*b`。`N_e = (engram_max_ngram_size - 1) * engram_n_heads * engram_head_dim` |
-| Engram lookup table | 既定の NVIDIA 構成でホストメモリに配置 | GPU は 0 B |
+| Engram lookup table 本体 | 既定の NVIDIA 構成でホストメモリに配置 | GPU 上のテーブル本体は 0 B。DeepEP の GPU バッファは下記参照 |
 
 ViT は `d = 1024`、`n = 32`、`p = 14`、`f = 2816`、`h_v = 16`。ViT のバイト数は `(d*(3*p*p+1) + n*(4*d*d+6*d+3*d*f) + d)*b + (4096*(d//h_v//2) + d//h_v//4)*4`。projector のバイト数は `(d_in + H + 2) * H * b`。ここで `d_in = vision_config.hidden_size * vision_config.downsample_ratio ** 2`。
 
 層の保有関係は `kv_source_layer_ids`、`index_source_layer_ids`、`index_k_source_layer_ids` を使う。根拠は `deepinfer/model_executor/models/v4_modules/{builder,mla_attn,hc_blocks,moe,engram_parameters,heads}.py` と `deepinfer/model_executor/models/vision_encoder/{vit,mlp_projector}.py`。
+
+### 公開チェックポイントとの静的照合
+
+DeepSeek-V4.1-Flash-1017 のリビジョン [`1bae0e1088993b9b82de08f59de5be5a34e42170`](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/tree/1bae0e1088993b9b82de08f59de5be5a34e42170) から設定・インデックスと safetensors ヘッダーを取得した。[HTTP Range によるヘッダー取得](https://huggingface.co/docs/safetensors/en/metadata_parsing)で 48 シャードから 10,685,312 bytes を読み、96,085 テンソルの名前がインデックスと一致し、`data_offsets` の差の合計が `metadata.total_size` の 510,286,023,000 bytes に一致することを確認した。重みデータは取得していない。
+
+テンソル名とロード経路を使って、チェックポイント内のバイトを以下のようにランクあたりの量へ変換した。
+
+1. `mtp.*` の 7,932,874,632 B と `layers.*.engram.embed.{weight,scale}` の 202,758,032,400 B を集計から外す。Engram の射影と `q_weight` / `k_weight` は含める。
+2. 普通のパラメータはランクに複製する。共有 expert の `w1` / `w3` は結合後もバイト数が同じ。routed expert は `get_initial_global_physical_to_logical_map` の順に物理スロットへ配置し、各 EP ランクの区間を取る。全40層・384 logical expert で、1 層あたり 1 expert の FP4 本体とスケールの合計は 18,800,640 B で一致した。
+3. 全40層で NVIDIA の fused `Wv` 経路を使うため、`wo_a.scale` を 1 層あたり 32,768 B から 1,048,576 B に展開する。差は全層合計で 40,632,320 B（`v4_modules/attn.py` の `_init_wv_o_proj`）。
+4. チェックポイントにない ViT の RoPE テーブルと逆周波数 524,352 B、画像特殊埋め込みのスタック 30,720 B を足す（`vision_encoder/vit.py`、`vision_encoder/vl_aligner.py`）。
+
+| ランクに複製する項目 | 変換後のバイト数 |
+|---|---:|
+| 入出力 embedding・最終 norm・画像特殊埋め込み | 2,647,726,080 |
+| ViT・projector・ViT RoPE | 971,030,592 |
+| Attention・compressor・indexer | 5,192,188,928 |
+| Attention/FFN norm・mHC | 158,114,240 |
+| Shared expert・ルーター | 1,574,369,280 |
+| Engram 射影 | 315,043,840 |
+| 合計 | 10,858,472,960 |
+
+| EP | DP | CP | 冗長 expert 下限 → 実効値 | 1 ランクの expert 数 | 参照値 `W`（B） | CLI の重み区間（B） |
+|---:|---:|---:|---:|---:|---:|---:|
+| 8 | 8 | 1 | 0 → 0 | 48 | 46,955,701,760 | 46,486,144,742〜48,364,372,813 |
+| 8 | 8 | 1 | 1 → 8 | 49 | 47,707,727,360 | 47,230,650,086〜49,138,959,181 |
+| 8 | 4 | 2 | 1 → 8 | 49 | 47,707,727,360 | 47,230,650,086〜49,138,959,181 |
+| 64 | 64 | 1 | 1 → 64 | 7 | 16,122,652,160 | 15,961,425,638〜16,606,331,725 |
+| 64 | 32 | 2 | 1 → 64 | 7 | 16,122,652,160 | 15,961,425,638〜16,606,331,725 |
+| 256 | 256 | 1 | 1 → 128 | 2 | 12,362,524,160 | 12,238,898,918〜12,733,399,885 |
+
+ヘッダーから再構成した `W` に付録 A の係数と丸めを適用すると、全6構成で CLI の両端とバイト単位で一致した。この照合は、ロード経路から求めたテンソル容量が対象。CUDA アロケータの割り当て量、Engram ロード時の GPU 上のスケールと通信バッファ、カーネルの一時領域、近似幅が実測を覆うかどうかは実機で確認する。`DEEPINFER_ENGRAM_FORCE_GPU_STORAGE=1` によるテーブルの GPU 配置は集計に含めていない。
+
+DeepEP の Engram バッファは、既定のホスト配置でも packed scale の一部と受信領域を GPU に置く。8 GPU が単一 NVLink ドメインを構成する例では、シェア数でパディングした各テーブルの行数は 384,006,400 と 384,016,896。1 行あたり 8 bytes のスケールを8ランクで分けるため、アラインメントを加える前の GPU スケール領域だけでランクあたり 768,023,296 B（約 0.715 GiB）になる。この GPU バッファは上の `W` の集計外で、トポロジーにより容量が変わる。ロード中の FP32 スケールも別途必要になる。[固定版 DeepEP の Engram バッファ](https://github.com/deepseek-ai/DeepEP/blob/f6aa38fe06cd4a0489e7730365d4e0114970a2f3/csrc/buffers/engram.hpp#L251-L270)
 
 ## 付録 B. 活性化と作業領域の暫定モデル
 
